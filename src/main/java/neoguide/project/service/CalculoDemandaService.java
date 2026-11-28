@@ -136,6 +136,7 @@ public class CalculoDemandaService {
                     "Há etapas obrigatórias sem dados. Corrija os campos indicados para calcular.", insumos.erros());
         }
         demandResultRepository.deleteByProjectId(projectId);
+        demandResultRepository.flush();
         DemandResult gravado = demandResultRepository.save(new DemandResult(project, LocalDateTime.now(),
                 insumos.fingerprint(), insumos.tipoEnquadramento(), insumos.drf(), insumos.ds(), insumos.dc(), insumos.dve(), insumos.dmbi()));
         return montarResposta(project, gravado, SITUACAO_CALCULADO);
