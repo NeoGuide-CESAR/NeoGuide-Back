@@ -137,6 +137,12 @@ class CalculoControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.regra").value("nao_calculado"));
 
+        mockMvc.perform(get("/api/v1/projects/" + p.getId() + "/memorial-pdf")
+                        .header("Authorization", "Bearer " + tokenDono))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.regra").value("nao_calculado"));
+
         mockMvc.perform(post("/api/v1/projects/" + p.getId() + "/calcular")
                         .header("Authorization", "Bearer " + tokenDono))
                 .andExpect(status().isOk())
@@ -270,6 +276,29 @@ class CalculoControllerTest {
             String inicio = premissa.texto().substring(0, 18);
             assertTrue(texto.contains(inicio), "premissa ausente do memorial: " + inicio);
         }
+    }
+
+    @Test
+    @DisplayName("Projeto misto: calcular e recalcular consecutivamente retorna 200 mantendo apenas o último resultado")
+    void projetoMistoRecalculoConsecutivo() throws Exception {
+        Project p = novoProjeto(dono, TipoEdificacao.MISTO, "PRJ-2026-0110");
+        tipologia(p, "60", 12);
+        commercialUnitRepository.save(new CommercialUnit(p, 1, "LOJAS", "Loja térrea", "Loja",
+                new BigDecimal("80"), new BigDecimal("15"), BigDecimal.ONE, new BigDecimal("16.30")));
+
+        mockMvc.perform(post("/api/v1/projects/" + p.getId() + "/calcular")
+                        .header("Authorization", "Bearer " + tokenDono))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.situacaoCalculo").value("CALCULADO"))
+                .andExpect(jsonPath("$.enquadramento.tipoEnquadramento").value("MISTO"));
+
+        mockMvc.perform(post("/api/v1/projects/" + p.getId() + "/calcular")
+                        .header("Authorization", "Bearer " + tokenDono))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.situacaoCalculo").value("CALCULADO"));
+
+        assertEquals(1, demandResultRepository.findAll().stream()
+                .filter(d -> d.getProject().getId().equals(p.getId())).count());
     }
 
     @Test
