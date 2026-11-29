@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.text.Normalizer;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -47,14 +49,36 @@ public class CepService {
         }
 
         String uf = viaCepResponse.getUf();
-        boolean atendidoNeoenergia = uf != null && uf.trim().equalsIgnoreCase("PE");
+        String cidade = viaCepResponse.getLocalidade() != null ? viaCepResponse.getLocalidade() : "";
+        boolean atendidoNeoenergia = isAtendidoNeoenergia(uf, cidade);
 
         String cepFormatado = viaCepResponse.getCep() != null ? viaCepResponse.getCep() : sanitized;
         String logradouro = viaCepResponse.getLogradouro() != null ? viaCepResponse.getLogradouro() : "";
         String bairro = viaCepResponse.getBairro() != null ? viaCepResponse.getBairro() : "";
-        String cidade = viaCepResponse.getLocalidade() != null ? viaCepResponse.getLocalidade() : "";
-        String ufFormatada = uf != null ? uf.trim().toUpperCase() : "";
+        String ufFormatada = uf != null ? uf.trim().toUpperCase(Locale.ROOT) : "";
 
         return new CepResponse(cepFormatado, logradouro, bairro, cidade, ufFormatada, atendidoNeoenergia);
+    }
+
+    private boolean isAtendidoNeoenergia(String uf, String localidade) {
+        if (uf == null) {
+            return false;
+        }
+        String ufNormalizada = uf.trim();
+        if (ufNormalizada.equalsIgnoreCase("PE")) {
+            return true;
+        }
+        // Pedras de Fogo-PB integra a área de concessão da Neoenergia Pernambuco (ANEEL)
+        return ufNormalizada.equalsIgnoreCase("PB")
+                && "pedras de fogo".equals(normalizarTexto(localidade));
+    }
+
+    private String normalizarTexto(String texto) {
+        if (texto == null) {
+            return "";
+        }
+        String semAcentos = Normalizer.normalize(texto, Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        return semAcentos.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 }
