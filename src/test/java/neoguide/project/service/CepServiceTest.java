@@ -119,6 +119,114 @@ class CepServiceTest {
     }
 
     @Test
+    @DisplayName("consultarCep com CEP de Pedras de Fogo-PB deve retornar atendidoNeoenergia true")
+    void consultarCep_pedrasDeFogoPb_retornaAtendidoTrue() {
+        String jsonResponse = """
+                {
+                    "cep": "58328-000",
+                    "logradouro": "",
+                    "complemento": "",
+                    "bairro": "",
+                    "localidade": "Pedras de Fogo",
+                    "uf": "PB",
+                    "ibge": "2511202"
+                }
+                """;
+
+        mockServer.expect(requestTo("https://viacep.com.br/ws/58328000/json/"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(jsonResponse, MediaType.APPLICATION_JSON));
+
+        CepResponse response = cepService.consultarCep("58328-000");
+
+        assertNotNull(response);
+        assertEquals("58328-000", response.getCep());
+        assertEquals("Pedras de Fogo", response.getCidade());
+        assertEquals("PB", response.getUf());
+        assertTrue(response.isAtendidoNeoenergia());
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("consultarCep com Pedras de Fogo-PB em variações de caixa, espaços e acentuação deve retornar atendidoNeoenergia true")
+    void consultarCep_pedrasDeFogoPbVariacoes_retornaAtendidoTrue() {
+        String jsonResponse = """
+                {
+                    "cep": "58328-000",
+                    "logradouro": "Rua Principal",
+                    "complemento": "",
+                    "bairro": "Centro",
+                    "localidade": "  PÉDRAS   de   FÓGO  ",
+                    "uf": " pb "
+                }
+                """;
+
+        mockServer.expect(requestTo("https://viacep.com.br/ws/58328000/json/"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(jsonResponse, MediaType.APPLICATION_JSON));
+
+        CepResponse response = cepService.consultarCep("58328000");
+
+        assertNotNull(response);
+        assertEquals("PB", response.getUf());
+        assertTrue(response.isAtendidoNeoenergia());
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("consultarCep com CEP de outro município da Paraíba deve retornar atendidoNeoenergia false")
+    void consultarCep_outroMunicipioPb_retornaAtendidoFalse() {
+        String jsonResponse = """
+                {
+                    "cep": "58010-000",
+                    "logradouro": "Rua Duque de Caxias",
+                    "complemento": "",
+                    "bairro": "Centro",
+                    "localidade": "João Pessoa",
+                    "uf": "PB"
+                }
+                """;
+
+        mockServer.expect(requestTo("https://viacep.com.br/ws/58010000/json/"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(jsonResponse, MediaType.APPLICATION_JSON));
+
+        CepResponse response = cepService.consultarCep("58010-000");
+
+        assertNotNull(response);
+        assertEquals("João Pessoa", response.getCidade());
+        assertEquals("PB", response.getUf());
+        assertFalse(response.isAtendidoNeoenergia());
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("consultarCep com localidade Pedras de Fogo em outra UF deve retornar atendidoNeoenergia false")
+    void consultarCep_pedrasDeFogoOutraUf_retornaAtendidoFalse() {
+        String jsonResponse = """
+                {
+                    "cep": "40010-000",
+                    "logradouro": "Rua Teste",
+                    "complemento": "",
+                    "bairro": "Centro",
+                    "localidade": "Pedras de Fogo",
+                    "uf": "BA"
+                }
+                """;
+
+        mockServer.expect(requestTo("https://viacep.com.br/ws/40010000/json/"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(jsonResponse, MediaType.APPLICATION_JSON));
+
+        CepResponse response = cepService.consultarCep("40010-000");
+
+        assertNotNull(response);
+        assertEquals("BA", response.getUf());
+        assertFalse(response.isAtendidoNeoenergia());
+        mockServer.verify();
+    }
+
+    @Test
     @DisplayName("consultarCep com retorno erro do ViaCEP deve lançar ResourceNotFoundException")
     void consultarCep_inexistente_lancaNotFound() {
         String jsonResponse = """
