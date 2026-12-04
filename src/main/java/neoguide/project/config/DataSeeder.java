@@ -129,7 +129,7 @@ public class DataSeeder implements CommandLineRunner {
                         "NT.002 - Fornecimento em tensão primária de distribuição",
                         "Eng. Rafael Torres - CREA 2233445566",
                         "Natal - RN",
-                        agora.minusDays(5)
+                        agora.minusDays(6)
                 ),
                 new Project(
                         "NEO-2026-000105",
@@ -160,6 +160,9 @@ public class DataSeeder implements CommandLineRunner {
         for (Project project : projects) {
             project.setUser(maria);
             project.setTensaoFornecimento("380_220V");
+            if (project.getTipoEdificacao() == null) {
+                project.setTipoEdificacao(neoguide.project.model.TipoEdificacao.RESIDENCIAL_MULTIFAMILIAR);
+            }
             project.setCreatedAt(project.getDataSubmissao() != null ? project.getDataSubmissao() : agora);
             project.setEtapaAtual(1);
         }
