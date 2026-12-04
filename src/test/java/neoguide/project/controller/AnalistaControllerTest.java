@@ -90,14 +90,19 @@ class AnalistaControllerTest {
     }
 
     private Project criarProjeto(String protocolo, String titulo, ProjectStatus status, LocalDateTime dataSubmissao) {
+        return criarProjeto(protocolo, titulo, "Recife", "PE", status, dataSubmissao);
+    }
+
+    private Project criarProjeto(String protocolo, String titulo, String municipio, String uf,
+                                 ProjectStatus status, LocalDateTime dataSubmissao) {
         Project p = new Project();
         p.setUser(projetista);
         p.setProtocolo(protocolo);
         p.setTitulo(titulo);
         p.setTipoEdificacao(TipoEdificacao.RESIDENCIAL_MULTIFAMILIAR);
         p.setTensaoFornecimento("380_220V");
-        p.setMunicipio("Recife");
-        p.setUf("PE");
+        p.setMunicipio(municipio);
+        p.setUf(uf);
         p.setCep("50050000");
         p.setEndereco("Rua do Exemplo, 120");
         p.setResponsavel("Eng. Maria Silva");
@@ -132,19 +137,21 @@ class AnalistaControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/v1/analista/projects lista EM_ANALISE ordenado do mais antigo na fila e calcula diasNaFila")
+    @DisplayName("GET /api/v1/analista/projects lista pendentes reais (RASCUNHO, EM_ANALISE, AGUARDANDO_CORRECAO) ordenados e respeita filtro explícito")
     void listarFilaPendenteOrdenadaComDiasNaFila() throws Exception {
         LocalDateTime agora = LocalDateTime.now();
         criarProjeto("PRJ-2026-0001", "Mais recente (1 dia)", ProjectStatus.EM_ANALISE, agora.minusDays(1));
         Project maisAntigo = criarProjeto("PRJ-2026-0002", "Mais antigo (6 dias)", ProjectStatus.EM_ANALISE, agora.minusDays(6));
         criarProjeto("PRJ-2026-0003", "Já aprovado", ProjectStatus.APROVADO, agora.minusDays(10));
         criarProjeto("PRJ-2026-0004", "Ainda rascunho", ProjectStatus.RASCUNHO, agora.minusDays(8));
+        criarProjeto("PRJ-2026-0006", "Aguardando correção", ProjectStatus.AGUARDANDO_CORRECAO, agora.minusDays(4));
+        criarProjeto("PRJ-2026-0007", "Já reprovado", ProjectStatus.REPROVADO, agora.minusDays(12));
 
         Project inativo = criarProjeto("PRJ-2026-0005", "Inativo", ProjectStatus.EM_ANALISE, agora.minusDays(20));
         inativo.setAtivo(false);
         projectRepository.save(inativo);
 
-        // Calcula o mais antigo para confirmar retorno de demandaTotalKva e seloConformidade
+        // Calcula o mais antigo em análise para confirmar retorno de demandaTotalKva e seloConformidade
         residentialTypologyRepository.save(new ResidentialTypology(maisAntigo, "Tipologia 60m²",
                 new BigDecimal("60"), 10, false, null, null));
         mockMvc.perform(post("/api/v1/projects/" + maisAntigo.getId() + "/calcular")
@@ -154,15 +161,50 @@ class AnalistaControllerTest {
         mockMvc.perform(get("/api/v1/analista/projects")
                         .header("Authorization", "Bearer " + tokenAnalista))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(4)))
+                .andExpect(jsonPath("$[0].protocolo").value("PRJ-2026-0004"))
+                .andExpect(jsonPath("$[0].status").value("RASCUNHO"))
+                .andExpect(jsonPath("$[1].protocolo").value("PRJ-2026-0002"))
+                .andExpect(jsonPath("$[1].diasNaFila").value(6))
+                .andExpect(jsonPath("$[1].emailProjetista").value("maria@projetista.com"))
+                .andExpect(jsonPath("$[1].demandaTotalKva").isNumber())
+                .andExpect(jsonPath("$[1].seloConformidade").value("CONFORME"))
+                .andExpect(jsonPath("$[2].protocolo").value("PRJ-2026-0006"))
+                .andExpect(jsonPath("$[2].status").value("AGUARDANDO_CORRECAO"))
+                .andExpect(jsonPath("$[3].protocolo").value("PRJ-2026-0001"))
+                .andExpect(jsonPath("$[3].diasNaFila").value(1))
+                .andExpect(jsonPath("$[3].demandaTotalKva").value(nullValue()));
+
+        mockMvc.perform(get("/api/v1/analista/projects?status=EM_ANALISE")
+                        .header("Authorization", "Bearer " + tokenAnalista))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].protocolo").value("PRJ-2026-0002"))
-                .andExpect(jsonPath("$[0].diasNaFila").value(6))
-                .andExpect(jsonPath("$[0].emailProjetista").value("maria@projetista.com"))
-                .andExpect(jsonPath("$[0].demandaTotalKva").isNumber())
-                .andExpect(jsonPath("$[0].seloConformidade").value("CONFORME"))
-                .andExpect(jsonPath("$[1].protocolo").value("PRJ-2026-0001"))
-                .andExpect(jsonPath("$[1].diasNaFila").value(1))
-                .andExpect(jsonPath("$[1].demandaTotalKva").value(nullValue()));
+                .andExpect(jsonPath("$[1].protocolo").value("PRJ-2026-0001"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/analista/projects filtra apenas área de concessão Neoenergia PE (PE e Pedras de Fogo - PB)")
+    void listarFiltraAreaConcessaoNeoenergiaPe() throws Exception {
+        LocalDateTime agora = LocalDateTime.now();
+        criarProjeto("PRJ-PE-01", "Recife PE", "Recife", "PE", ProjectStatus.EM_ANALISE, agora.minusDays(5));
+        criarProjeto("PRJ-PE-02", "Caruaru texto UF", "Caruaru - PE", null, ProjectStatus.RASCUNHO, agora.minusDays(4));
+        criarProjeto("PRJ-PB-01", "Pedras de Fogo PB", "Pedras de Fogo", "PB", ProjectStatus.EM_ANALISE, agora.minusDays(3));
+        criarProjeto("PRJ-PB-02", "Pedras de Fogo variação", "  Pédras   de Fogo - pb ", null, ProjectStatus.AGUARDANDO_CORRECAO, agora.minusDays(2));
+
+        criarProjeto("PRJ-RN-01", "Natal RN", "Natal - RN", null, ProjectStatus.EM_ANALISE, agora.minusDays(6));
+        criarProjeto("PRJ-BA-01", "Salvador BA", "Salvador", "BA", ProjectStatus.EM_ANALISE, agora.minusDays(6));
+        criarProjeto("PRJ-PB-03", "João Pessoa PB", "João Pessoa", "PB", ProjectStatus.EM_ANALISE, agora.minusDays(6));
+        criarProjeto("PRJ-SP-01", "Campinas SP", "Campinas", "SP", ProjectStatus.RASCUNHO, agora.minusDays(6));
+
+        mockMvc.perform(get("/api/v1/analista/projects")
+                        .header("Authorization", "Bearer " + tokenAnalista))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(4)))
+                .andExpect(jsonPath("$[0].protocolo").value("PRJ-PE-01"))
+                .andExpect(jsonPath("$[1].protocolo").value("PRJ-PE-02"))
+                .andExpect(jsonPath("$[2].protocolo").value("PRJ-PB-01"))
+                .andExpect(jsonPath("$[3].protocolo").value("PRJ-PB-02"));
     }
 
     @Test
@@ -199,11 +241,12 @@ class AnalistaControllerTest {
     }
 
     @Test
-    @DisplayName("PATCH /api/v1/analista/projects/{id}/decisao aprova, reprova e retorna 409 fora de EM_ANALISE")
+    @DisplayName("PATCH /api/v1/analista/projects/{id}/decisao aprova/reprova pendentes e retorna 409 se já decidido")
     void aprovarReprovarEConflito() throws Exception {
         Project p1 = criarProjeto("PRJ-2026-0021", "Para aprovar", ProjectStatus.EM_ANALISE, LocalDateTime.now().minusDays(2));
         Project p2 = criarProjeto("PRJ-2026-0022", "Para reprovar", ProjectStatus.EM_ANALISE, LocalDateTime.now().minusDays(4));
         Project p3 = criarProjeto("PRJ-2026-0023", "Em rascunho", ProjectStatus.RASCUNHO, LocalDateTime.now().minusDays(1));
+        Project p4 = criarProjeto("PRJ-2026-0024", "Aguardando correção", ProjectStatus.AGUARDANDO_CORRECAO, LocalDateTime.now().minusDays(3));
 
         mockMvc.perform(patch("/api/v1/analista/projects/" + p1.getId() + "/decisao")
                         .header("Authorization", "Bearer " + tokenAnalista)
@@ -232,11 +275,26 @@ class AnalistaControllerTest {
                 .andExpect(jsonPath("$.status").value("REPROVADO"))
                 .andExpect(jsonPath("$.statusDescricao").value("Reprovado"));
 
-        // Projeto em rascunho retorna 409 Conflict
-        mockMvc.perform(patch("/api/v1/analista/projects/" + p3.getId() + "/decisao")
+        // Tentar decidir novamente após reprovado retorna 409 Conflict
+        mockMvc.perform(patch("/api/v1/analista/projects/" + p2.getId() + "/decisao")
                         .header("Authorization", "Bearer " + tokenAnalista)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"decisao\":\"APROVADO\"}"))
                 .andExpect(status().isConflict());
+
+        // Projeto pendente em RASCUNHO ou AGUARDANDO_CORRECAO pode receber decisão
+        mockMvc.perform(patch("/api/v1/analista/projects/" + p3.getId() + "/decisao")
+                        .header("Authorization", "Bearer " + tokenAnalista)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decisao\":\"APROVADO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APROVADO"));
+
+        mockMvc.perform(patch("/api/v1/analista/projects/" + p4.getId() + "/decisao")
+                        .header("Authorization", "Bearer " + tokenAnalista)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decisao\":\"REPROVADO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REPROVADO"));
     }
 }
