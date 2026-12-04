@@ -35,6 +35,12 @@ import neoguide.project.repository.ResidentialTypologyRepository;
 import neoguide.project.repository.SpecialLoadsRepository;
 import neoguide.project.repository.normativo.BusbarReferenceRepository;
 import neoguide.project.repository.normativo.ServiceEntranceReferenceRepository;
+import neoguide.project.service.pdf.CalculoMemorialPdfRenderer.CargaComumInfo;
+import neoguide.project.service.pdf.CalculoMemorialPdfRenderer.CargasEspeciaisInfo;
+import neoguide.project.service.pdf.CalculoMemorialPdfRenderer.ComercialInfo;
+import neoguide.project.service.pdf.CalculoMemorialPdfRenderer.EmpreendimentoInfo;
+import neoguide.project.service.pdf.CalculoMemorialPdfRenderer.MemorialDados;
+import neoguide.project.service.pdf.CalculoMemorialPdfRenderer.TipologiaInfo;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,8 +50,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -68,8 +72,6 @@ public class CalculoDemandaService {
     static final String SITUACAO_CALCULADO = "CALCULADO";
     static final String SITUACAO_DESATUALIZADO = "DESATUALIZADO";
     static final String STATUS_CONCLUIDO = "CONCLUIDO";
-
-    private static final DateTimeFormatter DATA_HORA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
     private final ProjectRepository projectRepository;
     private final ResidentialTypologyRepository residentialTypologyRepository;
@@ -165,7 +167,7 @@ public class CalculoDemandaService {
             throw new CalculoRecusadoException(409, "atendimento_mt",
                     "Projeto em média tensão: o memorial de baixa tensão não é emitido.", List.of());
         }
-        return new MemorialPdf(project.getProtocolo(), MemorialPdfWriter.gerar(linhasDoMemorial(resposta)));
+        return new MemorialPdf(project.getProtocolo(), MemorialPdfWriter.gerar(montarDadosMemorial(project, resposta)));
     }
 
     /** Dados gravados em cada etapa (residencial, área comum, VE e bomba), para reabrir e revisar o projeto. */
@@ -381,60 +383,73 @@ public class CalculoDemandaService {
 
     // ---------------------------------------------------------------- memorial
 
-    private static List<String> linhasDoMemorial(CalculoResponse c) {
-        List<String> l = new ArrayList<>();
-        l.add("Memorial de cálculo de demanda - NeoGuide");
-        l.add("");
-        l.add("Protocolo: " + c.protocolo());
-        l.add("Calculado em: " + (c.calculadoEm() == null ? "-" : c.calculadoEm().format(DATA_HORA)));
-        l.add("Situação do cálculo: " + c.situacaoCalculo() + " | Selo de conformidade: " + c.seloConformidade());
-        l.add("");
-        l.add("Demandas (kVA)");
-        ResumoDemandas r = c.resumoDemandas();
-        l.add("  Drf (residencial): " + pt(r.drf()));
-        l.add("  Ds (áreas comuns e serviços): " + pt(r.ds()));
-        l.add("  Dc (comercial): " + pt(r.dc()));
-        l.add("  Dve (recarga de veículos elétricos): " + pt(r.dve()));
-        l.add("  Dmbi (motobomba de incêndio): " + pt(r.dmbi()));
-        l.add("  Ded (demanda total): " + pt(r.ded()));
-        l.add("  DQDG (sem motobomba de incêndio): " + pt(r.dqdg()));
-        l.add("");
-        Enquadramento e = c.enquadramento();
-        l.add("Tipo de edificação: " + e.tipoEdificacao() + " | Tipo de enquadramento: " + e.tipoEnquadramento());
-        if (e.motivoEnquadramento() != null) {
-            l.add("  Motivo: " + e.motivoEnquadramento() + ".");
-        }
-        l.add("Enquadramento: " + ("MT".equals(e.tipoFornecimento()) ? "média tensão" : "baixa tensão 380/220 V")
-                + " (limite " + pt(e.limiteKva()) + " kVA)");
-        DimensionamentoEntrada entrada = c.dimensionamentoEntrada();
-        if (entrada != null) {
-            l.add("Entrada de serviço (" + entrada.tabelaReferencia() + "): disjuntor geral " + entrada.disjuntorGeralA()
-                    + " A; condutor de fase " + entrada.caboFaseMm2() + "; condutor de neutro " + entrada.caboNeutroMm2()
-                    + "; eletroduto " + entrada.eletrodutoEntrada() + ".");
-            l.add("Corrente de projeto Ip: " + pt(entrada.correnteProjetoA()) + " A");
-        }
-        BarramentoQdg barramento = c.barramentoQdg();
-        if (barramento != null) {
-            l.add("Barramento do QDG (" + barramento.tabelaReferencia() + "): " + barramento.secao()
-                    + ", " + barramento.capacidadeA() + " A.");
-        }
-        l.add("");
-        l.add("Premissas adotadas");
-        for (neoguide.project.dto.normas.PremissaResponse p : PremissasNormativas.TODAS) {
-            l.add("  - " + p.texto() + " (" + p.referencia() + ")");
-        }
-        l.add("");
-        l.add("Alertas e informações");
-        if (c.alertas().isEmpty()) {
-            l.add("  Nenhum.");
-        }
-        for (AlertaResponse a : c.alertas()) {
-            l.add("  [" + a.nivel() + "] " + a.mensagem());
-        }
-        return l;
+    private MemorialDados montarDadosMemorial(Project project, CalculoResponse resposta) {
+        Long id = project.getId();
+        List<TipologiaInfo> tipologias = residentialTypologyRepository.findByProjectIdOrderByIdAsc(id).stream()
+                .map(t -> new TipologiaInfo(t.getNome(), t.getAreaUtilM2(), t.getQuantidadeUnidades(), t.isSmartStudio()))
+                .toList();
+        List<CargaComumInfo> cargas = commonAreaLoadRepository.findByProjectIdOrderByIdAsc(id).stream()
+                .map(c -> new CargaComumInfo(c.getSubmodulo(),
+                        primeiroPreenchido(c.getDescricao(), c.getTipoEquipamento()),
+                        c.getQuantidade(), c.getPotenciaNominalKw(),
+                        c.getFatorPotencia(), c.getFatorDemanda(), c.isReserva()))
+                .toList();
+        List<ComercialInfo> espacos = commercialUnitRepository.findByProjectIdOrderByIdAsc(id).stream()
+                .map(e -> new ComercialInfo(e.getIdentificacao(), e.getAtividadeComercial(),
+                        e.getAreaM2(), e.getPotenciaInstaladaKw(), e.getFatorDemanda()))
+                .toList();
+        CargasEspeciaisInfo especiais = specialLoadsRepository.findByProjectId(id)
+                .map(s -> new CargasEspeciaisInfo(s.getQtdPontosVe(), s.getPotenciaEstacaoVeKw(),
+                        s.getPotenciaBombaIncendioCv(), s.getPotenciaSolarInversorKw(), s.getMedidorExclusivo()))
+                .orElse(null);
+
+        EmpreendimentoInfo empreendimento = new EmpreendimentoInfo(
+                project.getProtocolo(),
+                project.getTitulo(),
+                formatarMunicipioUf(project.getMunicipio(), project.getUf()),
+                formatarCep(project.getCep()),
+                formatarEndereco(project.getEndereco(), project.getBairro()),
+                project.getTipo() != null ? project.getTipo().getDescricao() : null,
+                project.getTensaoFornecimento(),
+                primeiroPreenchido(project.getResponsavel(),
+                        project.getUser() != null ? project.getUser().getName() : null),
+                primeiroPreenchido(project.getCrea(),
+                        project.getUser() != null ? project.getUser().getCrea() : null)
+        );
+        return new MemorialDados(empreendimento, resposta, tipologias, cargas, espacos, especiais,
+                PremissasNormativas.TODAS);
     }
 
-    private static String pt(BigDecimal valor) {
-        return valor == null ? "-" : valor.setScale(2, RoundingMode.HALF_UP).toPlainString().replace('.', ',');
+    private static String primeiroPreenchido(String principal, String alternativo) {
+        if (principal != null && !principal.isBlank()) return principal.trim();
+        if (alternativo != null && !alternativo.isBlank()) return alternativo.trim();
+        return null;
+    }
+
+    private static String formatarMunicipioUf(String municipio, String uf) {
+        boolean temMun = municipio != null && !municipio.isBlank();
+        boolean temUf = uf != null && !uf.isBlank();
+        if (temMun && temUf) return municipio.trim() + " / " + uf.trim().toUpperCase();
+        if (temMun) return municipio.trim();
+        if (temUf) return uf.trim().toUpperCase();
+        return null;
+    }
+
+    private static String formatarCep(String cep) {
+        if (cep == null || cep.isBlank()) return null;
+        String digits = cep.replaceAll("\\D", "");
+        if (digits.length() == 8) {
+            return digits.substring(0, 5) + "-" + digits.substring(5);
+        }
+        return cep.trim();
+    }
+
+    private static String formatarEndereco(String endereco, String bairro) {
+        boolean temEnd = endereco != null && !endereco.isBlank();
+        boolean temBai = bairro != null && !bairro.isBlank();
+        if (temEnd && temBai) return endereco.trim() + " - " + bairro.trim();
+        if (temEnd) return endereco.trim();
+        if (temBai) return bairro.trim();
+        return null;
     }
 }
