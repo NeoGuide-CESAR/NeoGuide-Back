@@ -22,6 +22,11 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
 
     Optional<Project> findByIdAndAtivoTrue(Long id);
 
+    @Query("SELECT p FROM Project p LEFT JOIN FETCH p.user " +
+           "WHERE p.ativo = true AND p.status IN :statuses " +
+           "ORDER BY COALESCE(p.dataSubmissao, p.createdAt) ASC, p.createdAt ASC, p.id ASC")
+    List<Project> findAtivosByStatusInOrderByFilaAsc(@Param("statuses") Collection<ProjectStatus> statuses);
+
     /**
      * Projetos ativos do usuário, filtrados por status (uma lista; sempre informada) e busca textual
      * em nome, protocolo, município e endereço.
