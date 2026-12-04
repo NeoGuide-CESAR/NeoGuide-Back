@@ -30,6 +30,12 @@ import java.util.List;
 @Service
 public class AnalistaService {
 
+    private static final List<ProjectStatus> STATUS_PENDENTES = List.of(
+            ProjectStatus.RASCUNHO,
+            ProjectStatus.EM_ANALISE,
+            ProjectStatus.AGUARDANDO_CORRECAO
+    );
+
     private final ProjectRepository projectRepository;
     private final CommercialUnitRepository commercialUnitRepository;
     private final DemandResultRepository demandResultRepository;
@@ -50,8 +56,9 @@ public class AnalistaService {
 
     @Transactional(readOnly = true)
     public List<AnalistaProjetoResumoResponse> listarProjetos(String statusParam) {
-        ProjectStatus status = parseStatus(statusParam);
-        return projectRepository.findAtivosByStatusOrderByFilaAsc(status).stream()
+        List<ProjectStatus> statuses = resolverStatuses(statusParam);
+        return projectRepository.findAtivosByStatusInOrderByFilaAsc(statuses).stream()
+                .filter(p -> CepService.isAreaConcessaoNeoenergia(p.getUf(), p.getMunicipio()))
                 .map(this::toResumo)
                 .toList();
     }
@@ -90,9 +97,9 @@ public class AnalistaService {
         ProjectStatus novaSituacao = parseDecisao(request);
         Project project = buscarProjetoAtivo(id);
 
-        if (project.getStatus() != ProjectStatus.EM_ANALISE) {
+        if (project.getStatus() == ProjectStatus.APROVADO || project.getStatus() == ProjectStatus.REPROVADO) {
             throw new ConflictException(
-                    "Somente projetos em análise podem receber decisão. Situação atual: " + project.getStatus().getDescricao());
+                    "Projeto já possui decisão final registrada. Situação atual: " + project.getStatus().getDescricao());
         }
 
         project.setStatus(novaSituacao);
@@ -155,12 +162,12 @@ public class AnalistaService {
         }
     }
 
-    private static ProjectStatus parseStatus(String statusParam) {
+    private static List<ProjectStatus> resolverStatuses(String statusParam) {
         if (statusParam == null || statusParam.isBlank()) {
-            return ProjectStatus.EM_ANALISE;
+            return STATUS_PENDENTES;
         }
         try {
-            return ProjectStatus.valueOf(statusParam.trim().toUpperCase());
+            return List.of(ProjectStatus.valueOf(statusParam.trim().toUpperCase()));
         } catch (IllegalArgumentException e) {
             throw new BusinessException("Status de projeto inválido: " + statusParam);
         }
